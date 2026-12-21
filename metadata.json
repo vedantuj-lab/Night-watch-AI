@@ -1,0 +1,6 @@
+{
+  "name": "NightWatch AI",
+  "description": "Autonomous AI software maintenance and reliability platform that monitors repositories, detects vulnerabilities, validates fixes, and prepares reviewable pull requests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

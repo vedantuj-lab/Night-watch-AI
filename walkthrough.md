@@ -1,0 +1,20 @@
+# Security Summary
+
+NightWatch AI was audited across authentication, session management, input validation, outbound requests, Git workspace handling, background worker durability, and frontend link rendering. Key security safeguards verified and strengthened during this review:
+
+- **Outbound URL Safety**: SonarQube endpoint configuration (`validateSonarQubeUrl`) enforces `http:`/`https:` schemes and rejects loopback hosts (`localhost`, `127.0.0.0/8`), cloud metadata endpoints (`metadata.google.internal`, `169.254.0.0/16`), unspecified addresses (`0.0.0.0`), IPv6 loopback/link-local/ULA addresses (`::1`, `::`, `fe80:`, `fc00:`, `fd00:`, `::ffff:`), internal suffixes (`.internal`, `.local`), and private RFC1918 networks unless explicitly permitted in local automated tests.
+- **Repository Slug & Workspace Confinement**: `validateOwnerRepo` rejects `.` and `..` path traversal segments alongside unexpected characters, while `resolveConfinedPath` restricts cloned mirrors and isolated worktrees within `NIGHTWATCH_WORKSPACES_DIR`.
+- **Safe Pull Request Link Rendering**: Pull request URLs displayed on the dashboard are validated to allow only `http:` and `https:` protocols before rendering clickable links.
+- **Password Reset & Auth Rate Limiting**: The password reset development preview token is strictly limited to automated tests or local loopback `APP_URL` development without SMTP configured, and `/api/auth` endpoints apply per-IP request rate limiting in live runtimes. Cookie attributes for GitHub OAuth popup callbacks include `httpOnly`, `sameSite: 'none'`, `secure`, and `partitioned`.
+- **Secret Isolation & Branch Protection**: Passwords use salted `scrypt`, session tokens use HMAC-SHA256, stored personal tokens use AES-256-GCM encryption, `shell: false` is used across all subprocess calls, sensitive environment keys are stripped before invoking Tirion, and protected branches cannot be mutated or auto-merged.
+- **HTTP Hardening & Concurrency Guards**: Defensive HTTP headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`) are applied with `X-Powered-By` disabled, and single-flight locks prevent duplicate concurrent scans or overlapping Omega maintenance workflows.
+
+## PoC Verification
+
+Each hardened control was verified through automated unit and integration assertions in `tests/api.auth.test.ts`, `tests/api.workflow.test.ts`, `tests/integrations.real.test.ts`, and `tests/worker.recovery.real.test.ts`:
+
+1. **Blocked Internal & Metadata URLs**: Calling `validateSonarQubeUrl` with `http://169.254.169.254/latest/meta-data`, `http://metadata.google.internal/computeMetadata/v1`, `http://0.0.0.0:9000`, and `http://[::1]:9000` throws validation errors immediately before any network call is attempted.
+2. **Blocked Repository Path Traversal**: Calling `validateOwnerRepo('../etc')`, `validateOwnerRepo('owner/..')`, and `validateOwnerRepo('owner/repo; rm -rf /')` raises rejection errors.
+3. **Subprocess Secret Stripping**: Executing the isolated Tirion runner verifies that `GITHUB_TOKEN`, `SONARQUBE_TOKEN`, and `SESSION_SECRET` are stripped from the child process environment while edits remain confined to the branch worktree.
+4. **Cross-User Tenant Isolation & Notification Scoping**: Unauthenticated requests to `/api/overview` and `/api/events/stream` return `401`; cross-user task approvals return `404`; direct branch mutations on `main` throw protected-branch errors; failed SonarQube quality gates abort PR creation (`0` PRs opened); and `notifyMorningReport` / `notifyPrReady` preferences strictly enforce per-user opt-out rules.
+5. **Real OS-Process Worker & Omega `SIGKILL` Crash Recovery**: Interrupting a live child `tsx worker/index.ts` daemon mid-workflow with `SIGKILL` (`tests/worker.recovery.real.test.ts`) and restarting a fresh daemon recovers from persisted SQLite and `@future-agi/omega-core` checkpoints cleanly (`run_verification` onward), proving `1` total Tirion execution, `1` GitHub PR created, `repeated_operations === '[]'`, and persisted `worker-health.json` / `omega_runs.sqlite` artifacts.
